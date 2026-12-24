@@ -1,6 +1,7 @@
 """Finds public TikTok posts about a brand and sends them to Telegram with two
 replies written for that exact post. It never logs in to TikTok and never comments."""
 import datetime as dt
+import glob
 import html
 import json
 import os
@@ -17,7 +18,10 @@ HASHTAGS = ["goatfundedtrader", "goatfundedtraders", "goatfunded", "goatfundedfu
             "gofundedtrader"]
 OWN_ACCOUNTS = {"goatfundedtraderhq", "goatfundedtrader_", "goatfundedtrader",
                 "goat.funded.trader"}
-MAX_PER_RUN = 10        # posts sent per scan; the rest wait for the next scan
+MAX_PER_RUN = 20        # posts sent per scan; the rest wait for the next scan
+# One of these goes on the end of each reply, in turn. Complaints get none.
+TAGS = ["#GoatFundedTrader", "@GoatFundedTraderHq", "#GFT", "#GoatFundedTrader @GoatFundedTraderHq",
+        "#GFT #GoatFundedTrader", "@GoatFundedTraderHq #GFT"]
 STYLE = """You write TikTok comments for a trader in Lagos, Nigeria. Write 2 different
 comments for the post below. Rules:
 - React to a specific detail in THIS post: a number, a phrase, the mood, a joke they made.
@@ -38,7 +42,7 @@ AI_URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
           "gemini-flash-latest:generateContent")
 TIKTOK = "https://www.tiktok.com"
 STATE_FILE = "seen.json"
-QUEUE_FILE = "queue.txt"    # one post per line: link | caption | reply 1 | reply 2
+QUEUE_FILES = "queue*.txt"  # one post per line: link | caption | reply 1 | reply 2
 COMPLAINT = (r"scam|denied|reject|blocked|breach|\blost\b|failed me|hard way|cooked")
 
 COLLECT_JS = r"""
@@ -78,8 +82,8 @@ def telegram(method, **data):
 
 def read_queue():
     posts = {}
-    if os.path.exists(QUEUE_FILE):
-        with open(QUEUE_FILE, encoding="utf-8") as f:
+    for name in sorted(glob.glob(QUEUE_FILES)):
+        with open(name, encoding="utf-8") as f:
             for line in f:
                 parts = [p.strip() for p in line.split(" | ")]
                 m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", parts[0])
@@ -137,18 +141,42 @@ def write_replies(caption):
         return False, []
 
 
-def send_post(post):
+def save_commented(commented):
+    """Record each post whose "I commented" button was tapped since the last scan."""
+    last = None
+    for update in telegram("getUpdates", allowed_updates=["callback_query"]).get("result", []):
+        last = update["update_id"]
+        tap = update.get("callback_query", {})
+        data, message = tap.get("data", ""), tap.get("message", {})
+        if str(tap.get("from", {}).get("id")) != CHAT_ID or not data.startswith("c:"):
+            continue
+        rows = message.get("reply_markup", {}).get("inline_keyboard", [])
+        url = next((b["url"] for row in rows for b in row if "url" in b), "")
+        commented[data[2:]] = {"url": url, "saved": f"{dt.date.today()}"}
+        rows = [r for r in rows if "url" in r[0] or "copy_text" in r[0]]
+        telegram("editMessageReplyMarkup", chat_id=CHAT_ID, message_id=message.get("message_id"),
+                 reply_markup={"inline_keyboard": rows + [[{"text": "💾 Saved to your list",
+                                                            "callback_data": "saved"}]]})
+    if last is not None:
+        telegram("getUpdates", offset=last + 1, allowed_updates=["callback_query"])
+
+
+def send_post(post, number):
     # The first 32 bits of a TikTok video ID are the time it was posted.
     posted = dt.datetime.fromtimestamp(int(post["id"]) >> 32, dt.timezone.utc)
     warning = ("⚠️ <b>Complaint or loss: be kind, don't hype</b>\n"
                if post.get("complaint") else "")
     one, two = post["replies"]
+    if not post.get("complaint"):
+        one = f"{one} {TAGS[number % len(TAGS)]}"
+        two = f"{two} {TAGS[(number + 3) % len(TAGS)]}"
     text = (f"{warning}<b>@{html.escape(post['user'])}</b> · {posted:%d %b %Y}\n"
             f"<i>{html.escape(post['caption'][:400])}</i>\n\n"
             f"1️⃣ {html.escape(one)}\n\n2️⃣ {html.escape(two)}")
     keyboard = [[{"text": "📋 Copy 1", "copy_text": {"text": one}},
                  {"text": "📋 Copy 2", "copy_text": {"text": two}}],
-                [{"text": "▶️ Open post", "url": post["url"]}]]
+                [{"text": "▶️ Open post", "url": post["url"]}],
+                [{"text": "✅ I commented", "callback_data": f"c:{post['id']}"}]]
     return telegram("sendMessage", chat_id=CHAT_ID, text=text, parse_mode="HTML",
                     link_preview_options={"is_disabled": True},
                     reply_markup={"inline_keyboard": keyboard}).get("ok", False)
@@ -162,6 +190,7 @@ def main():
         with open(STATE_FILE, encoding="utf-8") as f:
             state = json.load(f)
     done = set(state.get("done", []))
+    commented = state.get("commented", {})
     posts = read_queue()
     ready, held = [], 0
     with sync_playwright() as p:
@@ -193,13 +222,15 @@ def main():
 
     sent = 0
     for post in ready:
-        if send_post(post):
+        if send_post(post, len(done)):
             done.add(post["id"])
             sent += 1
         time.sleep(1.2)
+    save_commented(commented)
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump({"done": sorted(done, key=int)}, f, indent=0)
-    print(f"Known {len(posts)}, new {len(fresh)}, sent {sent}, held without a reply {held}")
+        json.dump({"done": sorted(done, key=int), "commented": commented}, f, indent=0)
+    print(f"Known {len(posts)}, new {len(fresh)}, sent {sent}, held without a reply {held}, "
+          f"commented {len(commented)}")
     if ready and not sent:
         sys.exit("Telegram accepted none of the messages. Check the two secrets.")
 
