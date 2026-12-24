@@ -80,6 +80,7 @@ LABELS = {
     "review": "📝 Review or question", "neutral": "💬 General post",
     "unsure": "❔ Brand not named in the caption, check it first",
     "complaint": "⚠️ Complaint: don't hype this. Be kind or skip it",
+    "unread": "👀 Caption hidden by TikTok. Watch it, then pick. Skip if it's a complaint",
 }
 
 # Collects each video link with the best caption found on its card.
@@ -208,6 +209,9 @@ def scan():
         if must_name_brand:
             posts = [p for p in posts if re.search(BRAND_PATTERN, p["text"].lower())]
         for post in posts:
+            # Embed cards carry only a play icon and a view count, not a caption.
+            if re.fullmatch(r"(play-button)?\s*[\d.,]*\s*[KMB]?", post["caption"]):
+                post["caption"] = ""
             found.setdefault(post["id"], post)
         print(f"{path}: {len(posts)} posts")
 
@@ -221,7 +225,10 @@ def scan():
             add(path, read_page(page, path), False)
         for topic in TOPIC_PAGES:
             path = f"/discover/{topic}"
-            add(path, read_page(page, path), True)
+            posts = read_page(page, path)
+            add(path, posts, True)
+            if not posts:       # topic pages are closed to the bot right now
+                break
         for tag in HASHTAGS:
             path = f"/tag/{tag}"
             posts = read_page(page, path, SCROLLS)
@@ -237,9 +244,9 @@ def read_queue():
     if os.path.exists(QUEUE_FILE):
         with open(QUEUE_FILE) as f:
             for line in f:
-                m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
+                m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)\s*(.*)", line)
                 if m:
-                    posts[m[3]] = {"id": m[3], "user": m[1], "caption": "",
+                    posts[m[3]] = {"id": m[3], "user": m[1], "caption": m[4].strip(),
                                    "url": f"https://www.tiktok.com/@{m[1]}/{m[2]}/{m[3]}"}
     return posts
 
@@ -248,17 +255,23 @@ def send_post(post, recent):
     # The first 32 bits of a TikTok video ID are the time it was posted.
     posted = dt.datetime.fromtimestamp(int(post["id"]) >> 32, dt.timezone.utc)
     caption = official_caption(post["url"]) or post["caption"]
-    kind = classify(caption)
-    one, two = suggest(kind, recent)
-    caption = caption[:500] or "(no caption)"
+    names = ("Reply 1", "Reply 2")
+    if caption.strip():
+        kind = classify(caption)
+        one, two = suggest(kind, recent)
+    else:       # the bot can't tell a win from a loss here, so the reader picks
+        kind = "unread"
+        names = ("If it's a win", "Any other good post")
+        one, two = suggest("win", recent)[0], suggest("neutral", recent)[0]
+    caption = caption[:500] or "(caption not available)"
     text = (f"<b>{html.escape(LABELS[kind])}</b>\n"
             f"@{html.escape(post['user'])} · {posted:%d %b %Y}\n\n"
             f"{html.escape(caption)}\n\n"
-            f"<b>Reply 1</b>\n<code>{html.escape(one)}</code>\n\n"
-            f"<b>Reply 2</b>\n<code>{html.escape(two)}</code>")
+            f"<b>{names[0]}</b>\n<code>{html.escape(one)}</code>\n\n"
+            f"<b>{names[1]}</b>\n<code>{html.escape(two)}</code>")
     open_row = [{"text": "▶️ Open post", "url": post["url"]}]
-    copy_row = [{"text": "📋 Copy reply 1", "copy_text": {"text": one}},
-                {"text": "📋 Copy reply 2", "copy_text": {"text": two}}]
+    copy_row = [{"text": f"📋 {names[0]}", "copy_text": {"text": one}},
+                {"text": f"📋 {names[1]}", "copy_text": {"text": two}}]
     message = dict(chat_id=CHAT_ID, text=text, parse_mode="HTML",
                    link_preview_options={"is_disabled": True})
     return telegram("sendMessage", **message,
@@ -291,7 +304,9 @@ def main():
                      text="⚠️ TikTok showed the bot no posts on this scan. It may be blocking "
                           "the bot. It will try again on the next scan.")
 
-    found = {**read_queue(), **found}
+    for i, post in read_queue().items():
+        if not found.setdefault(i, post)["caption"]:
+            found[i]["caption"] = post["caption"]
     fresh = [p for i, p in found.items()
              if i not in seen and p["user"].lower() not in OWN_ACCOUNTS]
     fresh.sort(key=lambda p: int(p["id"]), reverse=True)
