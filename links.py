@@ -32,7 +32,7 @@ def main():
     sent = 0
     for start in range(0, len(ids), PER_MESSAGE):
         batch = ids[start:start + PER_MESSAGE]
-        rows = [f"{n}. <b>@{html.escape(user)}</b>: {html.escape(note)}\n{url}"
+        rows = [f"{n}. <b>@{html.escape(user)}</b>: {html.escape(note)}\n<a href='{url}'>▶️ Open post</a>"
                 for n, (user, url, note) in enumerate((waiting[i] for i in batch), 1)]
         text = f"🐐 <b>{len(batch)} new GFT posts</b>\n\n" + "\n\n".join(rows)
         if bot.telegram("sendMessage", chat_id=bot.CHAT_ID, text=text, parse_mode="HTML",
