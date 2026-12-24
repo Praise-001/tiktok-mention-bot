@@ -1,0 +1,44 @@
+name: Page check
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/check.yml"]
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install playwright
+      - run: |
+          cat > /tmp/check.py <<'EOF'
+          from playwright.sync_api import sync_playwright
+          urls = ["https://www.tiktok.com/tag/goatfundedtrader",
+                  "https://www.tiktok.com/discover/goat-funded-trader-payout"]
+          with sync_playwright() as p, open("check.txt", "w") as out:
+              browser = p.chromium.launch(channel="chrome")
+              for url in urls:
+                  for light in (True, False):
+                      page = browser.new_page(locale="en-US")
+                      if light:
+                          page.route("**/*", lambda r: r.abort() if r.request.resource_type
+                                     in ("image", "media", "font") else r.continue_())
+                      try:
+                          r = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                          page.wait_for_timeout(15000)
+                          links = page.locator('a[href*="/video/"]').count()
+                          text = page.locator("body").inner_text()[:600].replace("\n", " | ")
+                          print(url, "light" if light else "full", r.status, page.title(),
+                                "links:", links, "html:", len(page.content()), text, sep="\n  ", file=out)
+                      except Exception as e:
+                          print(url, "error", type(e).__name__, str(e)[:200], file=out)
+                      page.close()
+              browser.close()
+          EOF
+          python /tmp/check.py
+          git config user.name "scan-bot"
+          git config user.email "scan-bot@users.noreply.github.com"
+          git add check.txt
+          git commit -m "Page check result" && git push
