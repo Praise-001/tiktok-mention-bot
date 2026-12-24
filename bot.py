@@ -13,11 +13,16 @@ import requests
 from playwright.sync_api import sync_playwright
 
 # ---------------- SETTINGS YOU CAN CHANGE ----------------
-HASHTAGS = ["goatfundedtrader", "goatfundedtraders", "goatfunded",
-            "goatfundedfutures", "goatfundedtraderspayouts"]
+HASHTAGS = ["goatfundedtrader", "goatfundedtraders", "goatfunded", "goatfundedfutures",
+            "goatfundedtraderhq", "goatfundedtraderspayouts", "goatfundedtraderpayout",
+            "gofundedtrader"]
+TOPIC_PAGES = ["how-to-withdraw-from-goat-funded-trader", "goat-funded-instant-prop-firm",
+               "how-i-made-my-withdrawal-from-goat-funded-trader-prop-firm",
+               "how-to-withdraw-from-goat-funded-acc", "goat-funded-trader-payout"]
 BRAND = "Goat Funded"
-BRAND_PATTERN = r"goat\s*-?\s*funded|\bgft\b"
-OWN_ACCOUNTS = {"goatfundedtraderhq", "goatfundedtrader_", "goatfundedtrader"}
+BRAND_PATTERN = r"goat\s*-?\s*funded|\bgft\b|go\s?-?funded?\s?trader"
+OWN_ACCOUNTS = {"goatfundedtraderhq", "goatfundedtrader_", "goatfundedtrader",
+                "goat.funded.trader"}
 PARTNER_TAG = ""        # paid by or an affiliate of the brand? use " (GFT partner)"
 MAX_PER_RUN = 10        # posts sent per scan; the rest wait for the next scan
 SCROLLS = 4             # how far down each hashtag page to look
@@ -28,9 +33,10 @@ CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 TIKTOK = os.environ.get("TIKTOK_BASE", "https://www.tiktok.com")
 TELEGRAM = os.environ.get("TELEGRAM_BASE", "https://api.telegram.org")
 STATE_FILE = "seen.json"
+QUEUE_FILE = "queue.txt"    # extra post links to send, one per line
 
 COMPLAINT = (r"scam|fraud|denied|denying|reject|blocked|banned|breach|\blost\b|\bfailed\b|"
-             r"hard way|avoid|beware|unfair|refus|not pay|n.t pay|stole|warning|blew")
+             r"hard way|avoid|beware|unfair|refus|not pay|n.t pay|stole|warning|blew|cooked|trenches")
 PENDING = r"request|waiting|eligible|let.?s get|wish me luck|road to|day \d+|challenge accepted"
 WIN = (r"paid out|got paid|i did it|let.?s goo|(another|first|my) (payout|withdrawal)|"
        r"another week, another|passed|crossing \$|payout (proof|certificate)|"
@@ -81,6 +87,7 @@ COLLECT_JS = r"""
 () => {
   const idOf = a => ((a.href || '').match(/\/@([^/?]+)\/(video|photo)\/(\d+)/) || []);
   const out = {};
+  const clean = t => t.replace(/ created by [\s\S]*$/, '').trim();
   for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/photo/"]')) {
     const m = idOf(a);
     if (!m[3]) continue;
@@ -96,11 +103,12 @@ COLLECT_JS = r"""
       for (const k of ['alt', 'title', 'aria-label'])
         if (el.getAttribute(k)) texts.push(el.getAttribute(k));
     texts.push(a.textContent || '');
-    const best = texts.map(t => t.replace(/ created by [\s\S]*$/, '').trim())
+    const best = texts.map(clean)
       .filter(t => !/^watch (in full|more)/i.test(t))
       .sort((x, y) => y.length - x.length)[0] || '';
     if (!out[m[3]] || best.length > out[m[3]].caption.length)
-      out[m[3]] = {id: m[3], user: m[1], url: a.href.split('?')[0], caption: best};
+      out[m[3]] = {id: m[3], user: m[1], url: a.href.split('?')[0], caption: best,
+                   text: texts.map(clean).join(' ')};
   }
   return Object.values(out);
 }
@@ -169,40 +177,80 @@ def suggest(kind, recent):
     return out
 
 
+def official_caption(url):
+    """The caption from TikTok's public embed service, or None."""
+    try:
+        r = requests.get(f"{TIKTOK}/oembed", params={"url": url}, timeout=20)
+        return r.json().get("title") if r.ok else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def read_page(page, path, scrolls=0):
+    try:
+        page.goto(TIKTOK + path, wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_selector('a[href*="/video/"]', timeout=15000)
+        for _ in range(scrolls):
+            page.mouse.wheel(0, 3000)
+            page.wait_for_timeout(1500)
+        posts = page.evaluate(COLLECT_JS)
+    except Exception as error:
+        print(f"{path}: nothing loaded ({type(error).__name__})")
+        return []
+    page.wait_for_timeout(2000)
+    return posts
+
+
 def scan():
-    found, empty = {}, []
+    found = {}
+
+    def add(path, posts, must_name_brand):
+        if must_name_brand:
+            posts = [p for p in posts if re.search(BRAND_PATTERN, p["text"].lower())]
+        for post in posts:
+            found.setdefault(post["id"], post)
+        print(f"{path}: {len(posts)} posts")
+
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome")
         page = browser.new_page(locale="en-US")
         page.route("**/*", lambda r: r.abort()
                    if r.request.resource_type in ("image", "media", "font") else r.continue_())
         for tag in HASHTAGS:
-            try:
-                page.goto(f"{TIKTOK}/tag/{tag}", wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_selector('a[href*="/video/"]', timeout=20000)
-                for _ in range(SCROLLS):
-                    page.mouse.wheel(0, 3000)
-                    page.wait_for_timeout(1500)
-                posts = page.evaluate(COLLECT_JS)
-            except Exception as error:
-                print(f"#{tag}: nothing loaded ({type(error).__name__})")
-                posts = []
-            if not posts:
-                empty.append(tag)
-            print(f"#{tag}: {len(posts)} posts")
-            for post in posts:
-                found.setdefault(post["id"], post)
-            page.wait_for_timeout(3000)
+            path = f"/embed/tag/{tag}"
+            add(path, read_page(page, path), False)
+        for topic in TOPIC_PAGES:
+            path = f"/discover/{topic}"
+            add(path, read_page(page, path), True)
+        for tag in HASHTAGS:
+            path = f"/tag/{tag}"
+            posts = read_page(page, path, SCROLLS)
+            add(path, posts, True)
+            if not posts:       # full hashtag pages are closed to the bot right now
+                break
         browser.close()
-    return found, empty
+    return found
+
+
+def read_queue():
+    posts = {}
+    if os.path.exists(QUEUE_FILE):
+        with open(QUEUE_FILE) as f:
+            for line in f:
+                m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
+                if m:
+                    posts[m[3]] = {"id": m[3], "user": m[1], "caption": "",
+                                   "url": f"https://www.tiktok.com/@{m[1]}/{m[2]}/{m[3]}"}
+    return posts
 
 
 def send_post(post, recent):
     # The first 32 bits of a TikTok video ID are the time it was posted.
     posted = dt.datetime.fromtimestamp(int(post["id"]) >> 32, dt.timezone.utc)
-    kind = classify(post["caption"])
+    caption = official_caption(post["url"]) or post["caption"]
+    kind = classify(caption)
     one, two = suggest(kind, recent)
-    caption = post["caption"][:500] or "(no caption)"
+    caption = caption[:500] or "(no caption)"
     text = (f"<b>{html.escape(LABELS[kind])}</b>\n"
             f"@{html.escape(post['user'])} · {posted:%d %b %Y}\n\n"
             f"{html.escape(caption)}\n\n"
@@ -233,7 +281,7 @@ def main():
         telegram("sendMessage", chat_id=CHAT_ID,
                  text="✅ Bot connected. Running the first TikTok scan now.")
 
-    found, empty = scan()
+    found = scan()
     if found:
         state["empty_scans"] = 0
     else:
@@ -243,6 +291,7 @@ def main():
                      text="⚠️ TikTok showed the bot no posts on this scan. It may be blocking "
                           "the bot. It will try again on the next scan.")
 
+    found = {**read_queue(), **found}
     fresh = [p for i, p in found.items()
              if i not in seen and p["user"].lower() not in OWN_ACCOUNTS]
     fresh.sort(key=lambda p: int(p["id"]), reverse=True)
@@ -255,7 +304,7 @@ def main():
     state["seen"] = sorted(seen, key=int)
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, ensure_ascii=False, indent=0)
-    print(f"Found {len(found)}, new {len(fresh)}, sent {sent}, empty pages: {empty or 'none'}")
+    print(f"Found {len(found)}, new {len(fresh)}, sent {sent}")
     if fresh and not sent:
         sys.exit("Telegram accepted none of the messages. Check the two secrets.")
 
