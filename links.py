@@ -1,0 +1,52 @@
+"""Sends checked TikTok links to Telegram, 5 per message, and never the same post twice.
+The links come from links.txt, one per line: link | short description"""
+import html
+import json
+import os
+import re
+import sys
+import time
+
+import bot
+
+PER_MESSAGE = 5
+
+
+def main():
+    if not bot.TOKEN or not bot.CHAT_ID:
+        sys.exit("The Telegram token or chat ID is not set.")
+    state = {}
+    if os.path.exists(bot.STATE_FILE):
+        with open(bot.STATE_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+    done = set(state.get("done", []))
+    commented = state.get("commented", {})
+    waiting = {}
+    with open("links.txt", encoding="utf-8") as f:
+        for line in f:
+            m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
+            if m and m[3] not in done:
+                note = line.split(" | ", 1)[1].strip() if " | " in line else ""
+                waiting[m[3]] = (m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note)
+    ids = list(waiting)
+    sent = 0
+    for start in range(0, len(ids), PER_MESSAGE):
+        batch = ids[start:start + PER_MESSAGE]
+        rows = [f"{n}. <b>@{html.escape(user)}</b>: {html.escape(note)}\n{url}"
+                for n, (user, url, note) in enumerate((waiting[i] for i in batch), 1)]
+        text = f"🐐 <b>{len(batch)} new GFT posts</b>\n\n" + "\n\n".join(rows)
+        if bot.telegram("sendMessage", chat_id=bot.CHAT_ID, text=text, parse_mode="HTML",
+                        link_preview_options={"is_disabled": True}).get("ok"):
+            done.update(batch)
+            sent += len(batch)
+        time.sleep(1.2)
+    bot.save_commented(commented)
+    with open(bot.STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"done": sorted(done, key=int), "commented": commented}, f, indent=0)
+    print(f"Waiting {len(ids)}, sent {sent}")
+    if ids and not sent:
+        sys.exit("Telegram accepted none of the messages.")
+
+
+if __name__ == "__main__":
+    main()
