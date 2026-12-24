@@ -19,7 +19,7 @@ jobs:
       - run: pip install playwright requests
       - run: python bot.py
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.SECRET_SOCIALS }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Remember what was sent
         if: always()
