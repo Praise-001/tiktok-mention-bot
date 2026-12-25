@@ -1,7 +1,8 @@
 """Sends checked TikTok and Facebook links to Telegram, 5 per message, never the same post twice.
 The links come from links.txt, one per line.
 TikTok: link | short description
-Facebook: link | name | short description"""
+Facebook: link | name | short description
+Add " || reply" at the end of a line to send a tap-to-copy reply under that post."""
 import html
 import json
 import os
@@ -26,21 +27,25 @@ def main():
     waiting = {}
     with open("links.txt", encoding="utf-8") as f:
         for line in f:
+            line, _, reply = line.strip().partition(" || ")
             m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
             if m and m[3] not in done:
                 note = line.split(" | ", 1)[1].strip() if " | " in line else ""
-                waiting[m[3]] = ("@" + m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note)
+                waiting[m[3]] = ("@" + m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note, reply)
             f_ = re.search(r"https://www\.facebook\.com/(?:[\w./-]+/posts|reel)/(\d+)", line)
             if f_ and f_[1] not in done:
                 parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
-                waiting[f_[1]] = (f"{parts[1]} (Facebook)", f_[0], parts[2])
+                waiting[f_[1]] = (f"{parts[1]} (Facebook)", f_[0], parts[2], reply)
     ids = list(waiting)
     sent = 0
     for start in range(0, len(ids), PER_MESSAGE):
         batch = ids[start:start + PER_MESSAGE]
         rows = [f"{n}. <b>{html.escape(user)}</b>: {html.escape(note)}\n<a href='{url}'>▶️ Open post</a>"
-                for n, (user, url, note) in enumerate((waiting[i] for i in batch), 1)]
+                + (f"\n💬 <code>{html.escape(reply)}</code>" if reply else "")
+                for n, (user, url, note, reply) in enumerate((waiting[i] for i in batch), 1)]
         text = f"🐐 <b>{len(batch)} new GFT posts</b>\n\n" + "\n\n".join(rows)
+        if any(waiting[i][3] for i in batch):
+            text += "\n\n👆 Tap a reply to copy it"
         if bot.telegram("sendMessage", chat_id=bot.CHAT_ID, text=text, parse_mode="HTML",
                         link_preview_options={"is_disabled": True}).get("ok"):
             done.update(batch)
