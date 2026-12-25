@@ -32,7 +32,7 @@ def main():
             if m and m[3] not in done:
                 note = line.split(" | ", 1)[1].strip() if " | " in line else ""
                 waiting[m[3]] = ("@" + m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note, reply)
-            f_ = re.search(r"https://www\.facebook\.com/(?:[\w./-]+/posts|reel)/(\d+)", line)
+            f_ = re.search(r"https://www\.facebook\.com/(?:[\w./-]+/(?:posts|photos)|reel)/(\d+)", line)
             if f_ and f_[1] not in done:
                 parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
                 waiting[f_[1]] = (f"{parts[1]} (Facebook)", f_[0], parts[2], reply)
