@@ -1,7 +1,7 @@
-"""Sends checked TikTok and Facebook links to Telegram, 5 per message, never the same post twice.
+"""Sends checked TikTok, Facebook and Instagram links to Telegram, 5 per message, never the same post twice.
 The links come from links.txt, one per line.
 TikTok: link | short description
-Facebook: link | name | short description
+Facebook and Instagram: link | name | short description
 Add " || reply" at the end of a line to send a tap-to-copy reply under that post."""
 import html
 import json
@@ -36,6 +36,10 @@ def main():
             if f_ and f_[1] not in done:
                 parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
                 waiting[f_[1]] = (f"{parts[1]} (Facebook)", f_[0], parts[2], reply)
+            i_ = re.search(r"https://www\.instagram\.com/(?:p|reel)/([\w-]+)/", line)
+            if i_ and i_[1] not in done:
+                parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
+                waiting[i_[1]] = (f"{parts[1]} (Instagram)", i_[0], parts[2], reply)
     ids = list(waiting)
     sent = 0
     for start in range(0, len(ids), PER_MESSAGE):
@@ -53,7 +57,7 @@ def main():
         time.sleep(1.2)
     bot.save_commented(commented)
     with open(bot.STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump({"done": sorted(done, key=int), "commented": commented}, f, indent=0)
+        json.dump({"done": sorted(done, key=lambda i: (not i.isdigit(), len(i), i)), "commented": commented}, f, indent=0)
     print(f"Waiting {len(ids)}, sent {sent}")
     if ids and not sent:
         sys.exit("Telegram accepted none of the messages.")
