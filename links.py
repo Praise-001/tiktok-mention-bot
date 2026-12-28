@@ -1,7 +1,7 @@
-"""Sends checked TikTok, Facebook and Instagram links to Telegram, 5 per message, never the same post twice.
+"""Sends checked TikTok, Facebook, Instagram and X links to Telegram, 5 per message, never the same post twice.
 The links come from links.txt, one per line.
 TikTok: link | short description
-Facebook and Instagram: link | name | short description
+Facebook, Instagram and X: link | name | short description
 Add " || reply" at the end of a line to send a tap-to-copy reply under that post."""
 import html
 import json
@@ -40,6 +40,10 @@ def main():
             if i_ and i_[1] not in done:
                 parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
                 waiting[i_[1]] = (f"{parts[1]} (Instagram)", i_[0], parts[2], reply)
+            x_ = re.search(r"https://x\.com/\w+/status/(\d+)", line)
+            if x_ and x_[1] not in done:
+                parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
+                waiting[x_[1]] = (f"{parts[1]} (X)", x_[0], parts[2], reply)
     ids = list(waiting)
     sent = 0
     for start in range(0, len(ids), PER_MESSAGE):
