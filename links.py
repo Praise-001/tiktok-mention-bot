@@ -2,7 +2,8 @@
 The links come from links.txt, one per line.
 TikTok: link | short description
 Facebook, Instagram and X: link | name | short description
-Add " || reply" at the end of a line to send a tap-to-copy reply under that post."""
+Add " || reply" at the end of a line to send a tap-to-copy reply under that post.
+Start a TikTok line with "AGAIN2 " (then AGAIN3, and so on) to send an old post once more."""
 import html
 import json
 import os
@@ -29,9 +30,11 @@ def main():
         for line in f:
             line, _, reply = line.strip().partition(" || ")
             m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
-            if m and m[3] not in done:
+            again = re.match(r"AGAIN(\d+) ", line)
+            key = m[3] + (f"-{again[1]}" if again else "") if m else ""
+            if m and key not in done:
                 note = line.split(" | ", 1)[1].strip() if " | " in line else ""
-                waiting[m[3]] = ("@" + m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note, reply)
+                waiting[key] = ("@" + m[1], f"{bot.TIKTOK}/@{m[1]}/{m[2]}/{m[3]}", note, reply)
             f_ = re.search(r"https://www\.facebook\.com/(?:[\w./-]+/(?:posts|photos)|reel)/(\d+)", line)
             if f_ and f_[1] not in done:
                 parts = [p.strip() for p in line.split(" | ", 2)] + ["", ""]
@@ -51,7 +54,7 @@ def main():
         rows = [f"{n}. <b>{html.escape(user)}</b>: {html.escape(note)}\n<a href='{url}'>▶️ Open post</a>"
                 + (f"\n💬 <code>{html.escape(reply)}</code>" if reply else "")
                 for n, (user, url, note, reply) in enumerate((waiting[i] for i in batch), 1)]
-        text = f"🐐 <b>{len(batch)} new GFT posts</b>\n\n" + "\n\n".join(rows)
+        text = f"🐐 <b>{len(batch)} {'repeat' if any('-' in i and i.split('-')[0].isdigit() for i in batch) else 'new'} GFT posts</b>\n\n" + "\n\n".join(rows)
         if any(waiting[i][3] for i in batch):
             text += "\n\n👆 Tap a reply to copy it"
         if bot.telegram("sendMessage", chat_id=bot.CHAT_ID, text=text, parse_mode="HTML",
