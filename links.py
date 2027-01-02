@@ -1,5 +1,5 @@
 """Sends checked TikTok, Facebook, Instagram and X links to Telegram, 5 per message, never the same post twice.
-The links come from links.txt, one per line.
+The links come from links.txt (or the file named in LINKS_FILE, for a second bot), one per line.
 TikTok: link | short description
 Facebook, Instagram and X: link | name | short description
 Add " || reply" at the end of a line to send a tap-to-copy reply under that post.
@@ -26,7 +26,7 @@ def main():
     done = set(state.get("done", []))
     commented = state.get("commented", {})
     waiting = {}
-    with open("links.txt", encoding="utf-8") as f:
+    with open(os.environ.get("LINKS_FILE", "links.txt"), encoding="utf-8") as f:
         for line in f:
             line, _, reply = line.strip().partition(" || ")
             m = re.search(r"tiktok\.com/@([^/?\s]+)/(video|photo)/(\d+)", line)
