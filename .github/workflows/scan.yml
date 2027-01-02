@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["links.txt", ".github/workflows/scan.yml"]   # new links go out straight away
+    paths: ["links.txt", "links2.txt", ".github/workflows/scan.yml"]   # new links go out straight away
   schedule:
     - cron: "7,37 * * * *"   # every 30 minutes
 permissions:
@@ -26,6 +26,18 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.SECRET_SOCIALS }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Second bot, with its own links from links2.txt
+        if: always()
+        run: |
+          if [ -f links2.txt ] && [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            python links.py
+          else
+            echo "Second bot is not set up yet."
+          fi
+        env:
+          LINKS_FILE: links2.txt
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
       - name: Remember what was sent
         if: always()
         run: |
